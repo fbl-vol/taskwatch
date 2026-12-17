@@ -1,6 +1,8 @@
 # Pi Taskwatch
 
-Taskwatch keeps an interactive Pi session working through its **existing todo list**. If Pi is about to stop with work it can still do, Taskwatch requests another turn. It waits when the remaining tasks need input and stops when the list is finished. You opt in per session.
+Taskwatch keeps an interactive Pi session working through its **existing todo list**. If Pi is about to stop with a runnable todo, Taskwatch requests another turn. It waits when the remaining tasks need input and stops when the list is finished. You opt in per session.
+
+**Model usage:** Extra turns use your configured model and can cost money. Taskwatch has no turn or spending limit. If the agent leaves a todo runnable by mistake, it can keep going. Press **Esc** to interrupt a running turn, or choose **Stop watching** in `/taskwatch` to prevent future turns without interrupting the current one.
 
 ![Taskwatch in Pi: one task finished, regression tests running, release notes pending](assets/taskwatch.png)
 
@@ -13,8 +15,6 @@ pi install npm:@juicesharp/rpiv-todo@2.16.0
 pi install npm:pi-taskwatch
 ```
 
-For a GitHub install, including before the first npm release, replace the second command with `pi install git:github.com/fbl-vol/taskwatch`. Install Taskwatch from only one source.
-
 Start Pi (or use `/reload` in an open session), open `/taskwatch`, and select **Watch todos**. Give Pi the assignment in normal chat or use an existing todo list. Pi gets instructions to maintain the list as it works; you don't need to enter the assignment again.
 
 To opt in on startup instead, use `--taskwatch`. Put `--` before an initial prompt:
@@ -23,7 +23,7 @@ To opt in on startup instead, use `--taskwatch`. Put `--` before an initial prom
 pi --taskwatch -- 'Fix the date parser, run the regression tests and update the release notes.'
 ```
 
-To try a checkout without installing Taskwatch, use `pi -e /absolute/path/to/taskwatch` with the todo provider active.
+To try the GitHub version instead of npm, replace the second install command with `pi install git:github.com/fbl-vol/taskwatch`. Install Taskwatch from only one source. To try a checkout without installing it, use `pi -e /absolute/path/to/taskwatch` with the todo provider active.
 
 ## Watch controls
 
@@ -50,7 +50,7 @@ Tested with Pi **1.8.0** and **1.10.0**. Use **rpiv-todo 2.16.0** for `codemode`
 
 The agent owns the todo list. It records work it agreed to do, uses `blockedBy` for dependencies between items, and marks items completed as it finishes them. For external waits it sets todo metadata to `{"taskwatchWait":"input"}` or `{"taskwatchWait":"peer"}`. It clears the wait with `{"taskwatchWait":null}` when the item becomes runnable, or completes the item when done. An explicit wait doesn't stop independent runnable work. A user reply is just normal Pi input; Taskwatch does not decide what the reply means.
 
-Taskwatch only schedules continuation. It doesn't verify the agent's work, choose review findings, grant permission, enforce review gates, or decide when it is safe to deliver. If the agent leaves the wrong item runnable, Taskwatch can keep nudging it; fix the todo or pause the watch.
+Taskwatch only schedules continuation. It doesn't verify the agent's work, choose review findings, grant permission, enforce review gates, or decide when it is safe to deliver.
 
 ## Coordinating readers in Herdr
 
@@ -60,15 +60,19 @@ For reusable panes, match an exact `pool` and optional `role` tag in the Herdr l
 
 Taskwatch uses Herdr 0.9.5's local status subscription for exact registered runs. It distinguishes a blocked, closed, or replaced reader from a settled one, and reconciles state after reconnect or same-session reload. A wake reports a change, not a successful result. Taskwatch doesn't launch agents, allocate slots, collect reports, or restart a lost process. Use one continuation mechanism per session.
 
+## Feedback
+
+Did Pi stop too early or continue when you expected it to wait? [Open an issue](https://github.com/fbl-vol/taskwatch/issues) with your Pi, Taskwatch and rpiv-todo versions, the todo state, and what you expected to happen. A short example with made-up task names is enough. Please leave out private prompts, credentials and session logs.
+
 ## Local checks
 
 ```sh
 npm ci
 npm run check
 npm test
-npm run test:native  # Pi, Python 3.10+, pexpect and installed rpiv-todo
+npm run test:native  # Also requires Python 3.10+ and pexpect
 npm run test:herdr   # Also requires Herdr 0.9.5 and its installed Pi lifecycle hook
 npm pack --dry-run
 ```
 
-The native tests use a disposable profile and a scripted local model. Set `PI_BIN`, `TASKWATCH_TODO_PACKAGE`, or `HERDR_PI_HOOK` if those prerequisites aren't at their default paths. The Herdr tests start a separate local server; they don't change existing sessions. These checks exercise real Pi/Herdr behavior, not a real model's ability to maintain an accurate todo list.
+The native tests use the development versions of Pi and rpiv-todo installed by `npm ci`, a disposable profile and a scripted local model. Set `PI_BIN`, `TASKWATCH_TODO_PACKAGE`, or `HERDR_PI_HOOK` to test other installations. The Herdr tests start a separate local server; they don't change existing sessions. These checks exercise real Pi/Herdr behavior, not a real model's ability to maintain an accurate todo list.

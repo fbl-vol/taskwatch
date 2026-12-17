@@ -12,7 +12,7 @@ import pexpect
 from pi_fixture import PiFixture, until
 
 ROOT = Path(__file__).resolve().parents[1]
-TODO_PACKAGE = Path(os.environ.get("TASKWATCH_TODO_PACKAGE", Path.home() / ".pi/agent/npm/node_modules/@juicesharp/rpiv-todo"))
+TODO_PACKAGE = Path(os.environ.get("TASKWATCH_TODO_PACKAGE", ROOT / "node_modules/@juicesharp/rpiv-todo"))
 STATE = "pi-taskwatch.state"
 NUDGE = "pi-taskwatch.continue"
 
@@ -26,7 +26,7 @@ def nudges(fixture):
 
 
 def attach(fixture, *, extension=True):
-    assert (TODO_PACKAGE / "package.json").is_file(), "Set TASKWATCH_TODO_PACKAGE to an installed rpiv-todo package"
+    assert (TODO_PACKAGE / "package.json").is_file(), "Run npm ci or set TASKWATCH_TODO_PACKAGE to an installed rpiv-todo package"
     (fixture.profile / "extensions" / "todo-provider").symlink_to(TODO_PACKAGE, target_is_directory=True)
     if extension:
         (fixture.profile / "extensions" / "taskwatch").symlink_to(ROOT / "src", target_is_directory=True)
