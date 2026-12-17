@@ -1,14 +1,21 @@
 {
   "name": "pi-taskwatch",
   "version": "0.1.0",
-  "private": true,
   "license": "MIT",
-  "description": "Opt-in, session-local assignment watching for Pi 1.8",
+  "description": "Keep Pi working through runnable todos, wait for input and stop when the list is done. Opt-in per session. Requires @juicesharp/rpiv-todo.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fbl-vol/taskwatch.git"
+  },
   "type": "module",
-  "keywords": ["pi-package"],
+  "keywords": ["pi-package", "pi-extension", "pi-skill", "todo", "automation", "herdr"],
   "engines": { "node": ">=22.19.0" },
-  "files": ["src", "skills", "README.md"],
-  "pi": { "extensions": ["./src/index.ts"], "skills": ["./skills"] },
+  "files": ["src", "skills", "assets/taskwatch.png", "README.md"],
+  "pi": {
+    "extensions": ["./src/index.ts"],
+    "skills": ["./skills"],
+    "image": "https://raw.githubusercontent.com/fbl-vol/taskwatch/main/assets/taskwatch.png"
+  },
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.ts",

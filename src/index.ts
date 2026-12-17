@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { getKeybindings } from "@earendil-works/pi-tui";
+import { getKeybindings, type Editor, type TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { herdrEndpoint, observeReaders, snapshot, validateReaderRuns, type ReaderChange, type ReaderRun } from "./herdr.ts";
-import { readTodos, TODO_GUIDANCE, TODO_TOOL } from "./todos.ts";
+import { isOpen, readTodos, TODO_GUIDANCE, TODO_TOOL, todoSnapshot, todoToolProblem } from "./todos.ts";
 import { NUDGE_ENTRY, PEER_WAKE, readerAlreadyReported, restore, STATE_ENTRY, type PeerWait, type Watch } from "./watch.ts";
 
 const WATCH = "Watch todos";
@@ -28,7 +28,7 @@ function peerWakeText(changes: ReaderChange[]): string {
 export default function taskwatch(pi: ExtensionAPI) {
   const herdr = herdrEndpoint();
   let watch: Watch = { mode: "off" };
-  let interrupted = false;
+  let editorFocused: (() => boolean) | undefined;
   let menu = false;
   let dialog = false;
   let recheck = false;
@@ -39,10 +39,14 @@ export default function taskwatch(pi: ExtensionAPI) {
   let peerReady: ReaderChange[] | undefined;
   let herdrDisconnected = false;
 
-  const hasTodoTool = () => pi.getActiveTools().includes(TODO_TOOL);
-  const todos = (ctx: ExtensionContext) => readTodos(ctx.sessionManager.getBranch(), "after" in watch ? watch.after : null);
+  let todoChanged = false;
+  let nestedTodo: ReturnType<typeof todoSnapshot>;
+  let sawNestedWork = false;
+  const hasTodoTool = () => !todoToolProblem(pi);
+  const todos = (ctx: ExtensionContext) => readTodos(ctx.sessionManager.getBranch(), "after" in watch ? watch.after : null, nestedTodo);
+
   function activeWait(list: ReturnType<typeof readTodos>) {
-    if (watch.mode !== "watching" || interrupted || !hasTodoTool()) return;
+    if (watch.mode !== "watching" || !hasTodoTool()) return;
     const wait = watch.wait;
     if (wait && list.currentSnapshots.has(wait.anchor) && list.peers.some(todo => wait.todos.includes(todo.id))) return wait;
   }
@@ -51,8 +55,9 @@ export default function taskwatch(pi: ExtensionAPI) {
     if (watch.mode === "off") return "Off";
     if (watch.mode === "done") return "Todos finished";
     if (watch.mode === "paused") return "Paused";
-    if (interrupted) return "Interrupted";
-    if (!hasTodoTool()) return "Todo tool unavailable";
+    if (watch.mode === "interrupted") return "Interrupted";
+    const problem = todoToolProblem(pi);
+    if (problem) return problem;
     if (peerReady) return "Reader update pending";
     if (recheck) return "Waiting for editor or menu";
     const list = todos(ctx);
@@ -86,8 +91,10 @@ export default function taskwatch(pi: ExtensionAPI) {
 
   function save(ctx: ExtensionContext, next: Watch) {
     if (watch.mode !== next.mode) capturedRuns = new Map();
+    if (next.mode === "done" || next.mode === "off") sawNestedWork = false;
     watch = next;
     pi.appendEntry(STATE_ENTRY, { sessionId: ctx.sessionManager.getSessionId(), version: 2, watch });
+    syncEditorFocus(ctx);
     syncWaitTools();
     syncPeerObservation(ctx);
     render(ctx);
@@ -101,7 +108,7 @@ export default function taskwatch(pi: ExtensionAPI) {
   }
 
   function syncPeerObservation(ctx: ExtensionContext) {
-    const wait = activeWait(todos(ctx));
+    const wait = watch.mode === "watching" && watch.wait ? activeWait(todos(ctx)) : undefined;
     if (wait === observation?.wait) return;
     stopObservingPeers();
     if (!wait) return;
@@ -123,8 +130,34 @@ export default function taskwatch(pi: ExtensionAPI) {
     });
   }
 
+  function syncEditorFocus(ctx: ExtensionContext) {
+    if (watch.mode !== "watching") {
+      if (editorFocused) ctx.ui.setWidget(STATE_ENTRY, undefined);
+      editorFocused = undefined;
+      return;
+    }
+    if (editorFocused) return;
+    // Native selectors (e.g. /settings) don't emit ui_prompt events. A zero-row
+    // widget gives us the TUI without replacing Pi's editor or taking focus.
+    ctx.ui.setWidget(STATE_ENTRY, tui => {
+      // Both Pi renderers expose this getter, but the shared TUI type omits it.
+      const host = tui as TUI & { getFocusedComponent(): Partial<Editor> | null };
+      editorFocused = () => {
+        const focused = host.getFocusedComponent();
+        return typeof focused?.getText === "function" && !focused.isShowingAutocomplete?.();
+      };
+      return { render: () => [], invalidate() {} };
+    });
+  }
+
   function temporarilyBusy(ctx: ExtensionContext) {
-    return menu || dialog || !!ctx.ui.getEditorText().trim();
+    return menu || dialog || !editorFocused?.() || !!ctx.ui.getEditorText().trim();
+  }
+
+  function interrupt(ctx: ExtensionContext) {
+    if (watch.mode !== "watching") return;
+    recheck = false;
+    save(ctx, { ...watch, mode: "interrupted" });
   }
 
   function wakeAfterNativeEvent(ctx: ExtensionContext) {
@@ -149,16 +182,18 @@ export default function taskwatch(pi: ExtensionAPI) {
     });
   }
 
+  function finishIfComplete(ctx: ExtensionContext, list: ReturnType<typeof readTodos>) {
+    if (list.remaining.length || (!list.started && !sawNestedWork)) return false;
+    save(ctx, { mode: "done" });
+    return true;
+  }
+
   function inspect(ctx: ExtensionContext) {
     recheck = false;
-    if (watch.mode !== "watching" || interrupted || !hasTodoTool() || ctx.hasPendingMessages()) return;
+    if (watch.mode !== "watching" || !hasTodoTool() || ctx.hasPendingMessages()) return;
     const list = todos(ctx);
     syncPeerObservation(ctx);
-    if (!list.remaining.length && list.started) {
-      save(ctx, { mode: "done" });
-      return;
-    }
-    if (!list.next || peerReady) return;
+    if (finishIfComplete(ctx, list) || !list.next || peerReady) return;
     if (temporarilyBusy(ctx)) {
       recheck = true;
       return;
@@ -257,15 +292,14 @@ export default function taskwatch(pi: ExtensionAPI) {
           (entry.type === "custom" && entry.customType === STATE_ENTRY))) {
       save(ctx, { mode: "watching", after: null });
     }
+    syncEditorFocus(ctx);
     syncWaitTools();
     syncPeerObservation(ctx);
     render(ctx);
     unsubscribe = ctx.ui.onTerminalInput(data => {
-      if (!menu && !dialog && (recheck || observation) && getKeybindings().matches(data, "app.interrupt")) {
-        recheck = false;
-        interrupted = true;
-        stopObservingPeers();
-        render(ctx);
+      if (!menu && !dialog && (recheck || observation) && ctx.isIdle() &&
+          getKeybindings().matches(data, "app.interrupt") && editorFocused?.()) {
+        interrupt(ctx);
       } else {
         wakeAfterNativeEvent(ctx);
       }
@@ -278,31 +312,43 @@ export default function taskwatch(pi: ExtensionAPI) {
     unsubscribe?.();
     if (scheduled) clearImmediate(scheduled);
   });
-  pi.on("session_tree", (_event, ctx) => {
-    capturedRuns = new Map();
-    recheck = interrupted = false;
+  function replayBranch(ctx: ExtensionContext) {
+    nestedTodo = undefined;
+    sawNestedWork = false;
     syncPeerObservation(ctx);
     render(ctx);
+  }
+  pi.on("session_compact", (_event, ctx) => replayBranch(ctx));
+  pi.on("session_tree", (_event, ctx) => {
+    capturedRuns = new Map();
+    recheck = false;
+    replayBranch(ctx);
   });
   pi.on("ui_prompt_start", () => { dialog = true; });
   pi.on("ui_prompt_end", (_event, ctx) => { dialog = false; wakeAfterNativeEvent(ctx); });
   pi.on("before_agent_start", (event, ctx) => {
-    recheck = interrupted = false;
+    recheck = false;
     if (watch.mode === "watching" && event.messageType === "custom" && event.message.customType === PEER_WAKE) {
       save(ctx, { ...watch, wait: undefined });
     }
     syncWaitTools();
     if (watch.mode === "watching" && hasTodoTool()) event.systemPromptOptions.sections.taskwatch = TODO_GUIDANCE;
   });
-  pi.on("turn_end", (event, ctx) => {
+  pi.on("tool_result", event => {
+    if (event.toolName !== TODO_TOOL || event.isError || !hasTodoTool()) return;
+    todoChanged = true;
+    // Pi omits nested tool results from the transcript. Older rpiv-todo versions
+    // only retain them in memory, until the next direct call or branch replay.
+    nestedTodo = event.parentToolCallId ? todoSnapshot(event.toolCallId, event.details) : undefined;
+    // One script can open and finish the whole list before turn_end.
+    if (watch.mode === "watching" && nestedTodo?.tasks.some(isOpen)) sawNestedWork = true;
+  });
+  pi.on("turn_end", (_event, ctx) => {
+    if (!todoChanged) return;
+    todoChanged = false;
     if (watch.mode !== "watching") return;
-    if (event.toolResultEntryIds.some(id => {
-      const entry = ctx.sessionManager.getEntry(id);
-      return entry?.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === TODO_TOOL;
-    })) {
-      syncPeerObservation(ctx);
-      if (todos(ctx).next) render(ctx);
-    }
+    syncPeerObservation(ctx);
+    if (todos(ctx).next) render(ctx);
   });
   pi.on("agent_before_settle", (event, ctx) => {
     if (event.outcome !== "completed" || event.continue || event.context.pendingMessages.length) return;
@@ -311,11 +357,10 @@ export default function taskwatch(pi: ExtensionAPI) {
     if (message) return { entries: [...event.entries, { type: "custom_message", ...message }], continue: true };
   });
   pi.on("agent_settled", (event, ctx) => {
-    if (event.aborted) {
-      recheck = false;
-      interrupted = true;
-      stopObservingPeers();
-    }
+    // Aborts skip agent_before_settle. The last tool may already have
+    // completed the assignment before the user interrupted the final reply.
+    if (watch.mode === "watching" && hasTodoTool() && finishIfComplete(ctx, todos(ctx))) return;
+    if (event.aborted) interrupt(ctx);
     render(ctx);
     wakeAfterNativeEvent(ctx);
   });
@@ -324,21 +369,21 @@ export default function taskwatch(pi: ExtensionAPI) {
     description: "Watch, pause, resume or stop this session's todos",
     handler: async (_args, ctx) => {
       if (ctx.mode !== "tui" || menu || dialog) return;
-      const options = watch.mode === "paused" ? [RESUME, STOP, CLOSE] : watch.mode === "watching"
-        ? [interrupted ? RESUME : PAUSE, STOP, CLOSE] : [WATCH, CLOSE];
+      const options = watch.mode === "watching" ? [PAUSE, STOP, CLOSE] :
+        watch.mode === "paused" || watch.mode === "interrupted" ? [RESUME, STOP, CLOSE] : [WATCH, CLOSE];
       menu = true;
       try {
         const choice = await ctx.ui.select(`Taskwatch · ${status(ctx)}`, options);
         if (!choice || choice === CLOSE) return;
-        interrupted = false;
         recheck = choice === WATCH || choice === RESUME;
         if (choice === WATCH) {
           const list = todos(ctx);
+          sawNestedWork = !!nestedTodo && list.remaining.length > 0;
           save(ctx, { mode: "watching", after: list.remaining.length ? null : list.snapshotId });
         }
         if (choice === STOP) save(ctx, { mode: "off" });
         if (choice === PAUSE && watch.mode === "watching") save(ctx, { ...watch, mode: "paused" });
-        if (choice === RESUME && (watch.mode === "paused" || watch.mode === "watching")) {
+        if (choice === RESUME && (watch.mode === "paused" || watch.mode === "interrupted")) {
           save(ctx, { ...watch, mode: "watching" });
         }
       } finally {

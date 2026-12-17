@@ -1,7 +1,7 @@
 ---
 name: taskwatch
 description: Coordinate existing Herdr readers in a Taskwatch-enabled Pi session. Use for 'keep the readers running', 'collect and refill readers', or 'continue coordinating' when a watched coordinator needs to wait for results without polling. Not a delegation or approval workflow.
-compatibility: Pi 1.8 with the Taskwatch extension and Herdr 0.9.5.
+compatibility: Interactive Pi (tested on 1.8.0 and 1.10.0) with Taskwatch, @juicesharp/rpiv-todo and Herdr 0.9.5.
 ---
 
 # Coordinate Taskwatch readers

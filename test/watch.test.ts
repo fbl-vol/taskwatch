@@ -27,6 +27,25 @@ test("runnable work wins over explicit waits and unfinished dependencies", () =>
   assert.equal(list.started, true);
 });
 
+test("provider commits supersede direct results, including delayed results after a nested call", () => {
+  const commit = (id: string, tasks: ReturnType<typeof todo>[], action: string): SessionEntry => ({
+    type: "custom", customType: "rpiv-todo-state", id, parentId: null, timestamp: "",
+    data: { action, tasks, nextId: 2 },
+  });
+  const created = commit("nested-create", [todo(1, "pending")], "create");
+  assert.equal(readTodos([created]).next?.subject, "Step 1");
+  const completed = commit("nested-update", [todo(1, "completed")], "update");
+  const branch = [created, completed, snapshot("late", [todo(1, "pending")])];
+  const finished = readTodos(branch);
+  assert.equal(finished.started, true);
+  assert.equal(finished.remaining.length, 0);
+  assert.equal(finished.snapshotId, "nested-update");
+  assert.equal(readTodos(branch, "nested-update").started, false);
+
+  const reset = readTodos([...branch, commit("clear", [], "clear"), commit("new", [todo(1, "pending")], "create")]);
+  assert.deepEqual([...reset.currentSnapshots], ["new"]);
+});
+
 test("a previous completed list does not finish a newly enabled watch", () => {
   const branch = [snapshot("old", [todo(1, "completed")])];
   assert.equal(readTodos(branch, "old").started, false);

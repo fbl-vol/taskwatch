@@ -1,22 +1,31 @@
 # Pi Taskwatch
 
-Taskwatch keeps an opted-in interactive Pi **1.8.x** session working through its **existing todo list**. It reads the structured snapshots from `@juicesharp/rpiv-todo` (verified with **2.12.0**). It doesn't reconstruct the assignment from chat, call a separate assessment model, or keep its own list.
+Taskwatch keeps an interactive Pi session working through its **existing todo list**. If Pi is about to stop with work it can still do, Taskwatch requests another turn. It waits when the remaining tasks need input and stops when the list is finished. You opt in per session.
 
-## Use it
+![Taskwatch in Pi: one task finished, regression tests running, release notes pending](assets/taskwatch.png)
 
-With `rpiv-todo` active in Pi, load this checkout for one invocation:
+## Quick start
 
-```sh
-pi -e /absolute/path/to/taskwatch
-```
-
-Give Pi the assignment in normal chat or use an existing list. Open `/taskwatch` and select **Watch todos**. Pi gets instructions to create or maintain the todos as it works; you don't need to select a chat message or enter the assignment again.
-
-To opt in on startup, use `--taskwatch`. Put `--` before an initial prompt:
+Taskwatch requires [@juicesharp/rpiv-todo](https://pi.dev/packages/@juicesharp/rpiv-todo). Skip the first command if you already have the provider. Herdr is optional and only needed for peer wakeups.
 
 ```sh
-pi -e /absolute/path/to/taskwatch --taskwatch -- 'Implement the agreed change, run the checks, and collect both requested reviews.'
+pi install npm:@juicesharp/rpiv-todo@2.16.0
+pi install npm:pi-taskwatch
 ```
+
+For a GitHub install, including before the first npm release, replace the second command with `pi install git:github.com/fbl-vol/taskwatch`. Install Taskwatch from only one source.
+
+Start Pi (or use `/reload` in an open session), open `/taskwatch`, and select **Watch todos**. Give Pi the assignment in normal chat or use an existing todo list. Pi gets instructions to maintain the list as it works; you don't need to enter the assignment again.
+
+To opt in on startup instead, use `--taskwatch`. Put `--` before an initial prompt:
+
+```sh
+pi --taskwatch -- 'Fix the date parser, run the regression tests and update the release notes.'
+```
+
+To try a checkout without installing Taskwatch, use `pi -e /absolute/path/to/taskwatch` with the todo provider active.
+
+## Watch controls
 
 The flag is for new sessions; it doesn't enable watching on a resumed session or fork. Watch state and explicit controls survive reload in the same session when the extension remains loaded. A watch from the old transcript-based version starts off rather than attaching itself to your todos; choose **Watch todos** once if you want to enable it there.
 
@@ -27,9 +36,15 @@ The flag is for new sessions; it doesn't enable watching on a resumed session or
 | **Waiting for input: …** | The agent marked an item as waiting and has no independent work to do. Answer it in normal chat. The agent updates the list. |
 | **Waiting for … readers** | The agent registered a Herdr wait. A change to one of those runs wakes the coordinator. |
 | **Peer wait not registered: …** | The agent marked a peer wait but no wake is armed for it. A reader finishing won't wake this session through Taskwatch until it registers the run. |
-| **Todo tool unavailable** | The `todo` tool isn't active. Taskwatch can't follow the list in this session. |
+| **Todo tool unavailable** | Install or enable `@juicesharp/rpiv-todo`, then `/reload`. |
+| **Incompatible todo tool** | Another extension supplies `todo`. Disable the conflicting provider and enable `@juicesharp/rpiv-todo`. |
+| **Interrupted** | Automatic turns are suspended. Choose **Resume watching** in `/taskwatch` to continue. |
 
-When the list finishes, the watch ends. **Pause watching** and **Stop watching** stop automatic turns without interrupting work already running. Escape keeps its normal interrupt behavior; you can resume watching from the menu. Closing the menu does not pause it.
+**Pause watching** and **Stop watching** stop automatic turns without interrupting work already running. Escape can interrupt a running turn, a deferred continuation or a registered reader wait. The interruption survives `/reload`. Using Escape to dismiss a menu does not interrupt the watch.
+
+## Compatibility
+
+Tested with Pi **1.8.0** and **1.10.0**. Use **rpiv-todo 2.16.0** for `codemode`: it saves changes made through other tools as well as direct `todo` calls. Taskwatch reads those saved updates and can also replay older sessions. With **2.12.0**, nested changes are visible during the session but the provider only restores direct results on reload, compaction or branch navigation.
 
 ## Agent workflow
 
@@ -51,7 +66,7 @@ Taskwatch uses Herdr 0.9.5's local status subscription for exact registered runs
 npm ci
 npm run check
 npm test
-npm run test:native  # Pi 1.8, Python 3, pexpect and installed rpiv-todo
+npm run test:native  # Pi, Python 3.10+, pexpect and installed rpiv-todo
 npm run test:herdr   # Also requires Herdr 0.9.5 and its installed Pi lifecycle hook
 npm pack --dry-run
 ```

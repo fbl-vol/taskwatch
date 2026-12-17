@@ -7,7 +7,7 @@ export const PEER_WAKE = "pi-taskwatch.peer-settled";
 
 export type PeerWait = { anchor: string; todos: number[]; readers: ReaderRun[] };
 export type Watch = { mode: "off" | "done" } |
-  { mode: "watching" | "paused"; after: string | null; wait?: PeerWait };
+  { mode: "watching" | "paused" | "interrupted"; after: string | null; wait?: PeerWait };
 
 export function restore(entries: readonly SessionEntry[], sessionId: string): Watch {
   // User controls belong to the exact session, not a rewindable conversation branch.

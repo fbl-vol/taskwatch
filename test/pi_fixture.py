@@ -75,7 +75,7 @@ class PiFixture:
         self.server.server_close()
         self.temp.cleanup()
 
-    def launch(self, *args, extra_env=None, columns=100, extension_tools=False, skills=False):
+    def launch(self, *args, extra_env=None, columns=100, extension_tools=False, skills=False, tools=None):
         env = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
         env.update(HOME=str(self.root), TERM="xterm-256color", PI_OFFLINE="1")
         env.update(extra_env or {})
@@ -83,10 +83,10 @@ class PiFixture:
         assert exe, "Pi executable not found"
         # The installed wrapper may use the real home to locate its executable.
         exe = os.path.realpath(exe)
+        tool_args = ["--tools", tools] if tools else ["--no-builtin-tools" if extension_tools else "--no-tools"]
         child = pexpect.spawn(exe, ["--agent-dir", str(self.profile), "--model", "fixture/scripted",
                                    "--no-approve", "--no-mcp", *([] if skills else ["--no-skills"]),
-                                   "--no-builtin-tools" if extension_tools else "--no-tools",
-                                   "--no-context-files", "--tui-mode", "regular", *args],
+                                   *tool_args, "--no-context-files", "--tui-mode", "regular", *args],
                               cwd=str(self.cwd), env=env, encoding="utf-8",
                               dimensions=(30, columns), timeout=12)
         self.processes.append(child)

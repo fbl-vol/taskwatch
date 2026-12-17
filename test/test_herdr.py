@@ -155,6 +155,14 @@ export default pi => pi.registerCommand("fixture-approval", {
             self.assertEqual(len(owner_requests), 3)
             self.assertEqual(wake_events(fixture), [])
 
+            # Pi's own selectors don't emit extension ui_prompt events. Escape
+            # must dismiss the selector without cancelling the registered wake.
+            child.send("/settings\r")
+            child.expect_exact("Auto-compact")
+            child.send("\x1b")
+            menu(child, "Pause watching")
+            child.send("\x1b")
+
             child.send("/fixture-approval\r")
             child.expect_exact("Fixture approval")
             release["reader-a"].set()
@@ -189,6 +197,42 @@ export default pi => pi.registerCommand("fixture-approval", {
             ])
             self.assertEqual(len(owner_requests), 7)
             self.assertEqual(len([e for e in fixture.entries(COORDINATOR) if e.get("message", {}).get("role") == "user"]), 1)
+
+    def test_interrupted_wait_survives_reload_until_explicit_resume(self):
+        release = threading.Event()
+
+        def respond(request):
+            message = request["messages"][-1]
+            if message["content"] == [{"type": "text", "text": "reader"}]:
+                release.wait(25)
+                return "Reader result."
+            if "Taskwatch observed" in str(message):
+                return update(1, status="completed")
+            if message["role"] == "user":
+                return create("Collect result", metadata={"taskwatchWait": "peer"})
+            if (runs := lookup_result(message)) is not None:
+                return WAIT_TOOL, {"readers": [runs[0]["ref"]]}
+            if "completed" in str(message):
+                return "Collected."
+            return CAPTURE_TOOL, {"paneIds": [reader["paneId"]]}
+
+        with PiFixture(respond) as fixture, HerdrFixture(fixture) as herdr:
+            attach(fixture)
+            reader = herdr.start_reader("reader")
+            child = fixture.launch("--taskwatch", "--session-id", COORDINATOR, "--", "Wait for the result.",
+                                   extension_tools=True, extra_env=herdr.environment(herdr.pane("coordinator")))
+            child.expect_exact("Waiting for 1 reader")
+            child.send("\x1b")
+            child.expect_exact("Taskwatch · Interrupted")
+            release.set()
+            until(lambda: herdr.status(reader) in ("idle", "done"), "reader settled during interruption")
+            child.send("/reload\r")
+            child.expect_exact("Reloaded")
+            menu(child, "Resume watching")
+            self.assertEqual(wake_events(fixture), [])
+            child.send("\r")
+            child.expect_exact("Collected.")
+            self.assertEqual(len(wake_events(fixture)), 1)
 
     def test_fresh_reference_preserves_exact_run_and_capacity_only_wake(self):
         release = threading.Event()

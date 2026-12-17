@@ -213,8 +213,46 @@ class TaskwatchNativeTests(unittest.TestCase):
             child.send("\x1b")
             child.expect_exact("Taskwatch · Interrupted")
             child.sendcontrol("u")
+            child.send("/reload\r")
+            child.expect_exact("Reloaded")
+            menu(child, "Resume watching")
+            child.send("\x1b")
             time.sleep(0.25)
             self.assertEqual(len(fixture.requests), 2)
+            self.assertEqual(nudges(fixture), [])
+
+    def test_aborting_the_final_reply_does_not_watch_the_next_assignment(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def respond(request):
+            match len(fixture.requests):
+                case 1:
+                    return create("Original assignment")
+                case 2:
+                    return update(1, status="completed")
+                case 3:
+                    entered.set()
+                    release.wait(5)
+                    return "Final report."
+                case 4:
+                    return create("Unrelated assignment")
+                case 5:
+                    return "New todo recorded."
+                case _:
+                    return update(2, metadata={"taskwatchWait": "input"}) if len(fixture.requests) == 6 else "Unexpected restart."
+
+        with PiFixture(respond) as fixture:
+            attach(fixture)
+            child = fixture.launch("--taskwatch", "--", "First assignment.", extension_tools=True)
+            self.assertTrue(entered.wait(5))
+            self.assertEqual(snapshots(fixture)[-1]["tasks"][0]["status"], "completed")
+            child.send("\x1b")
+            child.expect_exact("Operation aborted")
+            release.set()
+            until(lambda: watches(fixture)[-1]["mode"] == "done", "the completed list stopped on abort")
+            child.send("Add a new todo.\r")
+            child.expect_exact("New todo recorded.")
+            menu(child, "Watch todos")
             self.assertEqual(nudges(fixture), [])
 
     def test_stop_leaves_todos_intact_without_continuing(self):
@@ -243,10 +281,71 @@ class TaskwatchNativeTests(unittest.TestCase):
             self.assertEqual(nudges(fixture), [])
             self.assertEqual(snapshots(fixture)[-1]["tasks"][0]["status"], "pending")
 
+    def test_codemode_todos_continue_once_and_stop_on_nested_completion(self):
+        def respond(request):
+            match len(fixture.requests):
+                case 1:
+                    return "codemode", {"code": 'text(await tools.todo({action:"create",subject:"Nested job"}))'}
+                case 2:
+                    return "First part recorded."
+                case 3:
+                    return "todo", {"action": "list"}  # A direct snapshot now shows the pending task.
+                case 4:
+                    return "codemode", {"code": 'text(await tools.todo({action:"update",id:1,status:"completed"}))'}
+                case 5:
+                    return "Finished nested job."
+                case _:
+                    return "todo", {"action": "list"} if len(fixture.requests) == 6 else "Unexpected continuation."
+
+        with PiFixture(respond) as fixture:
+            attach(fixture)
+            child = fixture.launch("--taskwatch", "--", "Start a nested job.", tools="todo,codemode")
+            child.expect_exact("Working through todos: Nested job")
+            child.expect_exact("Finished nested job.")
+            until(lambda: watches(fixture)[-1]["mode"] == "done", "the nested update finished the watch")
+            self.assertIn("Updated #1", str(fixture.requests[4]["messages"][-1]))
+            self.assertEqual(len(fixture.requests), 5)
+            self.assertEqual(len(nudges(fixture)), 1)
+
+    def test_one_script_can_finish_a_previously_empty_list(self):
+        def respond(request):
+            if len(fixture.requests) == 1:
+                return "codemode", {"code": '''
+                    await tools.todo({action:"create",subject:"One script"});
+                    text(await tools.todo({action:"update",id:1,status:"completed"}));
+                '''}
+            return "Script finished."
+
+        with PiFixture(respond) as fixture:
+            attach(fixture)
+            child = fixture.launch("--taskwatch", "--", "Run one script.", tools="todo,codemode")
+            child.expect_exact("Script finished.")
+            until(lambda: watches(fixture)[-1]["mode"] == "done", "the script finished its own list")
+            self.assertEqual(len(fixture.requests), 2)
+
+    def test_unrelated_todo_tool_is_not_an_empty_rpiv_list(self):
+        with PiFixture(lambda _: "Worker settled.") as fixture:
+            (fixture.profile / "extensions" / "other-todo.ts").write_text('''
+import { Type } from "typebox";
+export default pi => pi.registerTool({
+  name: "todo", label: "Todo", description: "Manage todos by text",
+  parameters: Type.Object({action: Type.String(), text: Type.Optional(Type.String())}),
+  async execute() { return {content: [], details: {todos: [], nextId: 1}}; },
+});
+''')
+            child = fixture.launch("-e", str(ROOT), "--taskwatch", "--", "Start.", extension_tools=True)
+            child.expect_exact("Incompatible todo tool")
+            child.expect_exact("@juicesharp/rpiv-todo")
+            child.expect_exact("Worker settled.")
+            self.assertIn("todo", active_calls(fixture.requests[0]))
+            self.assertNotIn("Taskwatch follows", str(fixture.requests[0]["messages"]))
+            self.assertEqual(nudges(fixture), [])
+
     def test_absent_todo_provider_is_not_completion(self):
         with PiFixture(lambda _: "Worker settled.") as fixture:
             child = fixture.launch("-e", str(ROOT), "--taskwatch", "--", "Start.", extension_tools=True)
             child.expect_exact("Todo tool unavailable")
+            child.expect_exact("@juicesharp/rpiv-todo")
             child.expect_exact("Worker settled.")
             self.assertEqual(watches(fixture)[-1]["mode"], "watching")
             self.assertEqual(nudges(fixture), [])
