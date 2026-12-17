@@ -2,6 +2,8 @@
 
 Taskwatch keeps an interactive Pi session working through its **existing todo list**. If Pi is about to stop with a runnable todo, Taskwatch requests another turn. It waits when the remaining tasks need input and stops when the list is finished. You opt in per session.
 
+**From the maintainer:** Taskwatch was developed entirely by AI. I use it regularly in my own Pi sessions and plan to keep maintaining it. If you have an idea for improving Taskwatch, [I’d love to hear it](https://github.com/fbl-vol/taskwatch/issues).
+
 **Model usage:** Extra turns use your configured model and can cost money. Taskwatch has no turn or spending limit. If the agent leaves a todo runnable by mistake, it can keep going. Press **Esc** to interrupt a running turn, or choose **Stop watching** in `/taskwatch` to prevent future turns without interrupting the current one.
 
 ![Taskwatch in Pi: one task finished, regression tests running, release notes pending](assets/taskwatch.png)
